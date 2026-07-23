@@ -1,0 +1,411 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>通话记录自动处理工具</title>
+    <!-- 引入 SheetJS 核心库 (CDN) -->
+    <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js">
+    </script>
+    <style>
+        * { box-sizing: border-box; }
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; max-width: 900px; margin: 40px auto; padding: 0 20px; background: #f8f9fa; color: #1e293b; }
+        .card { background: #fff; border-radius: 16px; padding: 30px; box-shadow: 0 4px 12px rgba(0,0,0,0.06); margin-bottom: 24px; }
+        h1 { font-size: 24px; font-weight: 600; margin: 0 0 8px 0; }
+        .sub { color: #64748b; font-size: 14px; margin-bottom: 20px; }
+        .upload-zone { border: 2px dashed #cbd5e1; border-radius: 12px; padding: 40px 20px; text-align: center; cursor: pointer; transition: all 0.2s; background: #fafbfc; }
+        .upload-zone:hover { border-color: #3b82f6; background: #f0f7ff; }
+        .upload-zone.dragover { border-color: #3b82f6; background: #eff6ff; }
+        .upload-zone input { display: none; }
+        .upload-zone .icon { font-size: 40px; display: block; margin-bottom: 8px; }
+        .btn { background: #3b82f6; color: #fff; border: none; padding: 10px 28px; border-radius: 8px; font-size: 15px; font-weight: 500; cursor: pointer; transition: background 0.2s; }
+        .btn:hover { background: #2563eb; }
+        .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+        .btn-success { background: #22c55e; }
+        .btn-success:hover { background: #16a34a; }
+        .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 12px; margin: 16px 0; }
+        .stat-item { background: #f1f5f9; padding: 12px 16px; border-radius: 8px; text-align: center; }
+        .stat-item .num { font-size: 28px; font-weight: 700; }
+        .stat-item .label { font-size: 13px; color: #64748b; }
+        .stat-item.接通 .num { color: #22c55e; }
+        .stat-item.占线未接通 .num { color: #ef4444; }
+        .stat-item.无人接听 .num { color: #f59e0b; }
+        table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 12px; }
+        th { background: #f1f5f9; text-align: left; padding: 8px 10px; font-weight: 600; position: sticky; top: 0; }
+        td { padding: 6px 10px; border-bottom: 1px solid #e9edf2; }
+        .tag { display: inline-block; padding: 2px 10px; border-radius: 12px; font-size: 12px; font-weight: 500; }
+        .tag-接通 { background: #dcfce7; color: #166534; }
+        .tag-占线未接通 { background: #fee2e2; color: #991b1b; }
+        .tag-无人接听 { background: #fef3c7; color: #92400e; }
+        .hidden { display: none; }
+        .flex { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+        .mt-16 { margin-top: 16px; }
+        .file-name { color: #3b82f6; font-weight: 500; }
+        .log { background: #0f172a; color: #e2e8f0; padding: 12px 16px; border-radius: 8px; font-family: 'Courier New', monospace; font-size: 13px; max-height: 200px; overflow-y: auto; white-space: pre-wrap; word-break: break-all; margin-top: 12px; }
+        .log-empty { color: #64748b; }
+        .scroll-wrap { max-height: 500px; overflow-y: auto; border: 1px solid #e9edf2; border-radius: 8px; }
+        @media (max-width: 600px) { .card { padding: 16px; } .stats { grid-template-columns: 1fr 1fr 1fr; } }
+    </style>
+</head>
+<body>
+
+<div class="card">
+    <h1>📞 通话记录自动处理工具</h1>
+    <div class="sub">上传 Excel / CSV 文件 → 自动识别「占线未接通」「无人接听」「接通」→ 下载处理结果</div>
+
+    <!-- 上传区域 -->
+    <div class="upload-zone" id="dropZone">
+        <span class="icon">📂</span>
+        <div><strong>点击上传</strong> 或拖拽文件到此</div>
+        <div style="font-size:13px;color:#94a3b8;margin-top:4px;">支持 .xlsx / .xls / .csv</div>
+        <input type="file" id="fileInput" accept=".xlsx,.xls,.csv" />
+    </div>
+
+    <!-- 文件信息 & 操作按钮 -->
+    <div id="fileInfo" class="hidden mt-16">
+        <div class="flex">
+            <span>📄 已上传：<span class="file-name" id="fileName">-</span></span>
+            <span style="color:#94a3b8;font-size:14px;" id="rowCount">0 行</span>
+            <button class="btn" id="processBtn">▶ 开始处理</button>
+            <button class="btn btn-success hidden" id="downloadBtn">⬇ 下载结果 (XLSX)</button>
+        </div>
+    </div>
+</div>
+
+<!-- 统计 & 预览 -->
+<div class="card hidden" id="resultCard">
+    <h2 style="font-size:18px;margin:0 0 8px 0;">📊 处理结果</h2>
+    <div class="stats" id="statsContainer">
+        <div class="stat-item 接通"><div class="num" id="stat接通">0</div><div class="label">接通</div></div>
+        <div class="stat-item 占线未接通"><div class="num" id="stat占线未接通">0</div><div class="label">占线未接通</div></div>
+        <div class="stat-item 无人接听"><div class="num" id="stat无人接听">0</div><div class="label">无人接听</div></div>
+    </div>
+    <div class="scroll-wrap">
+        <table>
+            <thead><tr id="tableHead"></tr></thead>
+            <tbody id="tableBody"></tbody>
+        </table>
+    </div>
+    <div id="logContainer" class="log log-empty">📋 处理日志将显示在这里...</div>
+</div>
+
+<script>
+    // ============================================================
+    // 1. DOM 引用
+    // ============================================================
+    const dropZone = document.getElementById('dropZone');
+    const fileInput = document.getElementById('fileInput');
+    const fileInfo = document.getElementById('fileInfo');
+    const fileName = document.getElementById('fileName');
+    const rowCount = document.getElementById('rowCount');
+    const processBtn = document.getElementById('processBtn');
+    const downloadBtn = document.getElementById('downloadBtn');
+    const resultCard = document.getElementById('resultCard');
+    const tableHead = document.getElementById('tableHead');
+    const tableBody = document.getElementById('tableBody');
+    const logContainer = document.getElementById('logContainer');
+
+    const stat接通 = document.getElementById('stat接通');
+    const stat占线 = document.getElementById('stat占线未接通');
+    const stat无人 = document.getElementById('stat无人接听');
+
+    let rawData = [];        // 原始数据（数组对象）
+    let processedData = [];  // 处理后数据（含分类列）
+    let originalColumns = []; // 原始列名
+
+    // ============================================================
+    // 2. 日志工具
+    // ============================================================
+    function log(msg, isError = false) {
+        const prefix = isError ? '❌ ' : '✅ ';
+        const time = new Date().toLocaleTimeString();
+        logContainer.classList.remove('log-empty');
+        logContainer.textContent += `[${time}] ${prefix}${msg}\n`;
+        logContainer.scrollTop = logContainer.scrollHeight;
+    }
+
+    function clearLog() {
+        logContainer.textContent = '';
+        logContainer.classList.add('log-empty');
+    }
+
+    // ============================================================
+    // 3. 文件上传 (点击 + 拖拽)
+    // ============================================================
+    dropZone.addEventListener('click', () => fileInput.click());
+
+    dropZone.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        dropZone.classList.add('dragover');
+    });
+    dropZone.addEventListener('dragleave', () => {
+        dropZone.classList.remove('dragover');
+    });
+    dropZone.addEventListener('drop', (e) => {
+        e.preventDefault();
+        dropZone.classList.remove('dragover');
+        if (e.dataTransfer.files.length) handleFile(e.dataTransfer.files[0]);
+    });
+
+    fileInput.addEventListener('change', (e) => {
+        if (e.target.files.length) handleFile(e.target.files[0]);
+    });
+
+    // ============================================================
+    // 4. 读取文件 (SheetJS)
+    // ============================================================
+    function handleFile(file) {
+        const ext = file.name.split('.').pop().toLowerCase();
+        if (!['xlsx', 'xls', 'csv'].includes(ext)) {
+            alert('请上传 .xlsx, .xls 或 .csv 格式的文件');
+            return;
+        }
+
+        clearLog();
+        log(`正在读取文件: ${file.name}`);
+
+        const reader = new FileReader();
+        reader.onload = (e) => {
+            try {
+                let workbook;
+                if (ext === 'csv') {
+                    // CSV 按文本读取
+                    const csvData = e.target.result;
+                    workbook = XLSX.read(csvData, { type: 'string' });
+                } else {
+                    const data = new Uint8Array(e.target.result);
+                    workbook = XLSX.read(data, { type: 'array' });
+                }
+
+                const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
+                const json = XLSX.utils.sheet_to_json(firstSheet, { defval: '' });
+
+                if (!json || json.length === 0) {
+                    alert('文件为空或无法解析');
+                    return;
+                }
+
+                rawData = json;
+                originalColumns = Object.keys(json[0]);
+                log(`读取成功，共 ${rawData.length} 行，${originalColumns.length} 列`);
+
+                // 显示文件信息
+                fileName.textContent = file.name;
+                rowCount.textContent = `${rawData.length} 行`;
+                fileInfo.classList.remove('hidden');
+                resultCard.classList.add('hidden');
+                downloadBtn.classList.add('hidden');
+                processBtn.disabled = false;
+                log('✅ 文件已就绪，点击「开始处理」执行分类');
+
+            } catch (err) {
+                alert('文件解析失败: ' + err.message);
+                log('文件解析失败: ' + err.message, true);
+            }
+        };
+
+        if (ext === 'csv') {
+            reader.readAsText(file);
+        } else {
+            reader.readAsArrayBuffer(file);
+        }
+    }
+
+    // ============================================================
+    // 5. 核心处理逻辑 (三态分类)
+    // ============================================================
+    function classifyCalls(data) {
+        // 列名映射 (兼容不同命名)
+        const colMap = {
+            '接听电话': findColumn(data, ['接听电话', '接听号码', '分机号', '被叫号码']),
+            '呼入时间': findColumn(data, ['呼入时间', '呼叫时间', '开始时间', '来电时间']),
+            '挂断时间': findColumn(data, ['挂断时间', '结束时间']),
+            '状态': findColumn(data, ['状态', '接通状态', '呼叫状态'])
+        };
+
+        // 检查必要列
+        const missing = [];
+        for (const [key, val] of Object.entries(colMap)) {
+            if (val === undefined) missing.push(key);
+        }
+        if (missing.length) {
+            throw new Error(`缺少必要列: ${missing.join(', ')}。当前列: ${Object.keys(data[0]).join(', ')}`);
+        }
+
+        log(`识别到列: 接听电话="${colMap.接听电话}", 呼入时间="${colMap.呼入时间}", 挂断时间="${colMap.挂断时间}", 状态="${colMap.状态}"`);
+
+        // 深拷贝 + 标准化字段名
+        const records = data.map(row => ({
+            ...row,
+            _接听电话: String(row[colMap.接听电话] || '').trim(),
+            _呼入时间: new Date(row[colMap.呼入时间]),
+            _挂断时间: row[colMap.挂断时间] ? new Date(row[colMap.挂断时间]) : null,
+            _状态: String(row[colMap.状态] || '').trim()
+        }));
+
+        // 按接听电话分组，组内按呼入时间排序
+        const groups = {};
+        for (const r of records) {
+            const key = r._接听电话 || '(空)';
+            if (!groups[key]) groups[key] = [];
+            groups[key].push(r);
+        }
+
+        for (const key of Object.keys(groups)) {
+            groups[key].sort((a, b) => a._呼入时间 - b._呼入时间);
+        }
+
+        // 展平并添加分类
+        const result = [];
+        for (const key of Object.keys(groups)) {
+            const list = groups[key];
+            for (let i = 0; i < list.length; i++) {
+                const cur = list[i];
+                const prev = i > 0 ? list[i - 1] : null;
+
+                let category;
+                const isConnected = cur._状态.includes('接通') || cur._状态.includes('已接通');
+
+                if (isConnected) {
+                    category = '接通';
+                } else if (cur._挂断时间 === null) {
+                    category = '占线未接通';
+                } else if (prev === null) {
+                    category = '无人接听';
+                } else if (cur._挂断时间 <= prev._挂断时间 && cur._挂断时间 >= prev._呼入时间) {
+                    category = '占线未接通';
+                } else {
+                    category = '无人接听';
+                }
+
+                result.push({
+                    ...cur,
+                    '通话状态分类': category
+                });
+            }
+        }
+
+        // 按原始顺序还原（按呼入时间全局排序）
+        result.sort((a, b) => a._呼入时间 - b._呼入时间);
+
+        // 删除临时字段
+        for (const r of result) {
+            delete r._接听电话;
+            delete r._呼入时间;
+            delete r._挂断时间;
+            delete r._状态;
+        }
+
+        return result;
+    }
+
+    function findColumn(data, candidates) {
+        const cols = Object.keys(data[0]);
+        for (const c of candidates) {
+            const found = cols.find(col => col.includes(c) || c.includes(col));
+            if (found) return found;
+        }
+        return undefined;
+    }
+
+    // ============================================================
+    // 6. 处理按钮 & 结果展示
+    // ============================================================
+    processBtn.addEventListener('click', () => {
+        if (!rawData || rawData.length === 0) {
+            alert('请先上传数据文件');
+            return;
+        }
+
+        try {
+            log('⏳ 开始处理...');
+            processedData = classifyCalls(rawData);
+            log(`处理完成，共 ${processedData.length} 条记录`);
+
+            // 统计
+            const stats = { '接通': 0, '占线未接通': 0, '无人接听': 0 };
+            for (const r of processedData) {
+                const cat = r['通话状态分类'] || '未知';
+                if (stats[cat] !== undefined) stats[cat]++;
+                else stats['未知'] = (stats['未知'] || 0) + 1;
+            }
+
+            stat接通.textContent = stats['接通'] || 0;
+            stat占线.textContent = stats['占线未接通'] || 0;
+            stat无人.textContent = stats['无人接听'] || 0;
+
+            // 显示表格 (最多200行)
+            const allCols = Object.keys(processedData[0] || {});
+            tableHead.innerHTML = `<th>#</th>` + allCols.map(c => `<th>${c}</th>`).join('');
+
+            const maxRows = Math.min(processedData.length, 200);
+            let html = '';
+            for (let i = 0; i < maxRows; i++) {
+                const r = processedData[i];
+                const tagClass = { '接通': 'tag-接通', '占线未接通': 'tag-占线未接通', '无人接听': 'tag-无人接听' } [r['通话状态分类']] || '';
+                html += `<tr><td>${i+1}</td>`;
+                for (const col of allCols) {
+                    let val = r[col] ?? '';
+                    if (col === '通话状态分类') {
+                        val = `<span class="tag ${tagClass}">${val}</span>`;
+                    } else if (typeof val === 'string' && val.length > 50) {
+                        val = val.slice(0, 50) + '…';
+                    }
+                    html += `<td>${val}</td>`;
+                }
+                html += `</tr>`;
+            }
+            if (processedData.length > 200) {
+                html += `<tr><td colspan="${allCols.length+1}" style="text-align:center;color:#94a3b8;padding:12px;">... 仅显示前 200 行，完整数据请下载查看</td></tr>`;
+            }
+            tableBody.innerHTML = html;
+
+            resultCard.classList.remove('hidden');
+            downloadBtn.classList.remove('hidden');
+            log('✅ 处理完成，可点击下载结果');
+
+        } catch (err) {
+            alert('处理失败: ' + err.message);
+            log('处理失败: ' + err.message, true);
+        }
+    });
+
+    // ============================================================
+    // 7. 下载结果 (XLSX)
+    // ============================================================
+    downloadBtn.addEventListener('click', () => {
+        if (!processedData || processedData.length === 0) {
+            alert('没有数据可下载');
+            return;
+        }
+
+        try {
+            log('⏳ 正在生成下载文件...');
+            const ws = XLSX.utils.json_to_sheet(processedData);
+            const wb = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(wb, ws, '处理结果');
+            const wbout = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+
+            const blob = new Blob([wbout], { type: 'application/octet-stream' });
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = `通话记录_处理结果_${new Date().toISOString().slice(0,10)}.xlsx`;
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            URL.revokeObjectURL(url);
+
+            log(`✅ 下载成功: ${link.download}`);
+        } catch (err) {
+            alert('下载失败: ' + err.message);
+            log('下载失败: ' + err.message, true);
+        }
+    });
+
+    // 初始化提示
+    log('📌 请上传 Excel 或 CSV 文件开始处理', false);
+</script>
+
+</body>
+</html>
